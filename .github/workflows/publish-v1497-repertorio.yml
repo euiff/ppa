@@ -1,0 +1,117 @@
+name: Publish Escala de Proposito v1.4.97
+on:
+  push:
+    paths:
+      - '.github/workflows/publish-v1497-repertorio.yml'
+      - 'scripts/patch-v1497-whatsapp-repertoire.py'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download verified v1.4.96
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p pkg base
+          gh release download v1.4.96 -p escala-de-proposito-cpanel.zip --dir base --clobber
+          echo '217de5a07473d778928a50ec96159ea1e927eed6dfcd0c691abbbf2ebd608e73  base/escala-de-proposito-cpanel.zip' | sha256sum -c -
+          unzip -q base/escala-de-proposito-cpanel.zip -d pkg
+          test "$(tr -d '\r\n' < pkg/VERSION)" = "1.4.96"
+      - name: Validate compatibility and patch
+        run: |
+          set -euo pipefail
+          python3 -m py_compile scripts/patch-v1497-whatsapp-repertoire.py
+          python3 scripts/patch-v1497-whatsapp-repertoire.py pkg --check
+          python3 scripts/patch-v1497-whatsapp-repertoire.py pkg
+          test "$(tr -d '\r\n' < pkg/VERSION)" = "1.4.97"
+          php -l pkg/api/whatsapp_scale_message_v1421.php
+          php -l pkg/api/volunteer_menu_v1435.php
+          php -l pkg/api/repertorio_publico_v1497.php
+          php -l pkg/repertorio-publico.php
+          grep -Fq 'rp1497_public_url($r)' pkg/api/whatsapp_scale_message_v1421.php
+          grep -Fq 'rp1497_public_url($r)' pkg/api/volunteer_menu_v1435.php
+          ! grep -Fq '/confirmar/{$token}' pkg/api/whatsapp_scale_message_v1421.php
+          grep -Fq 'escala-version:1.4.97' pkg/sw.js
+      - name: Test secure church-scoped link
+        run: |
+          set -euo pipefail
+          php <<'PHP'
+          <?php
+          class FStmt {
+            public array $rows=[];
+            function __construct(public FDb $db,public string $sql){}
+            function execute(array $args):bool{
+              $this->rows=[];
+              if(str_contains($this->sql,'INSERT IGNORE INTO repertorio_links_publicos_v1497')){
+                [$key,$token,$church,$scale,$culto,$date]=$args;
+                $this->db->links[$key]??=['token'=>$token,'igreja_id'=>$church,'escala_id'=>$scale,'culto_id'=>$culto,'data_culto'=>$date];
+              }elseif(str_contains($this->sql,'SELECT token FROM repertorio_links_publicos_v1497')){
+                if(isset($this->db->links[$args[0]]))$this->rows=[$this->db->links[$args[0]]];
+              }elseif(str_contains($this->sql,'SELECT igreja_id,escala_id,culto_id,data_culto FROM repertorio_links_publicos_v1497')){
+                foreach($this->db->links as $l)if($l['token']===$args[0])$this->rows=[$l];
+              }elseif(str_contains($this->sql,'FROM musicas WHERE BINARY igreja_id')){
+                foreach($this->db->songs as $m)if($m['igreja_id']===$args[0]&&in_array($m['id'],array_slice($args,1),true))$this->rows[]=$m;
+              }return true;
+            }
+            function fetchColumn(){return $this->rows[0]['token']??false;}
+            function fetch(int $mode=0){return $this->rows[0]??false;}
+            function fetchAll(int $mode=0):array{return $this->rows;}
+          }
+          class FDb {
+            public array $links=[],$songs=[];
+            function exec(string $sql):int{return 0;}
+            function prepare(string $sql):FStmt{return new FStmt($this,$sql);}
+          }
+          $fake=new FDb();
+          function db():FDb{global $fake;return $fake;}
+          function v1421_same_day_repertoire(array $ctx):array{return [['musica_id'=>'m1'],['musica_id'=>'m2']];}
+          require 'pkg/api/repertorio_publico_v1497.php';
+          $scope=['igreja_id'=>'A','escala_id'=>'e1','culto_id'=>'c1','data'=>'2026-12-31'];
+          $url=rp1497_public_url($scope);
+          if(!preg_match('~^https://escaladeproposito\.com\.br/repertorio-publico\.php\?t=[a-f0-9]{48}$~',$url))throw new Exception('Invalid URL');
+          if(rp1497_public_url($scope)!==$url)throw new Exception('Unstable URL');
+          $other=$scope;$other['igreja_id']='B';
+          if(rp1497_public_url($other)===$url)throw new Exception('Cross-church link');
+          $token=explode('t=',$url)[1];$ctx=rp1497_get($token);
+          if(!$ctx||$ctx['igreja_id']!=='A')throw new Exception('Lookup failed');
+          $fake->songs=[['id'=>'m1','igreja_id'=>'A','titulo'=>'A'],['id'=>'m2','igreja_id'=>'B','titulo'=>'B']];
+          $rows=rp1497_songs($ctx);
+          if(count($rows)!==1||$rows[0]['id']!=='m1')throw new Exception('Cross-church music');
+          echo "OK: links e dados isolados por igreja\n";
+          PHP
+      - name: Build and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          (cd pkg && zip -qr ../escala-de-proposito-cpanel.zip .)
+          cp escala-de-proposito-cpanel.zip escalastop-cpanel.zip
+          unzip -t escala-de-proposito-cpanel.zip >/dev/null
+          sha256sum escala-de-proposito-cpanel.zip escalastop-cpanel.zip > SHA256-v1.4.97.txt
+          cat > CHANGELOG.md <<'EOF'
+          # Escala de Propósito v1.4.97 — WhatsApp e página de repertório
+
+          - Removido o link de confirmação individual das mensagens. As respostas 1 e 2 permanecem funcionando.
+          - O WhatsApp agora envia um único link para o repertório da igreja e do culto.
+          - Nova página com músicas, tons, letras, cifras, vídeos e botões YouTube/Spotify.
+          - Dados de igrejas separados e links não enumeráveis.
+          - Preserva as escalas, WhatsApp Evolution, CRON e integração Holyrics anteriores.
+          EOF
+          gh release create v1.4.97 \
+            escala-de-proposito-cpanel.zip escalastop-cpanel.zip SHA256-v1.4.97.txt \
+            --target "$GITHUB_SHA" \
+            --title 'Escala de Propósito v1.4.97 — Página de repertório' \
+            --notes-file CHANGELOG.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: escala-de-proposito-cpanel-v1.4.97
+          path: |
+            escala-de-proposito-cpanel.zip
+            escalastop-cpanel.zip
+            SHA256-v1.4.97.txt
+          retention-days: 30
