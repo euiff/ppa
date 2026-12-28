@@ -37,15 +37,15 @@ replacement=r'''function v1436_repertoire_text(array $r): string {
     $culto=trim((string)($r['culto_nome']??''))?:'Culto';
     $songs=[];
     try {$songs=function_exists('v1421_same_day_repertoire')?v1421_same_day_repertoire($r):[];}catch(Throwable $e){}
-    $m="🎵 *Repertório do culto*\\n📋 {$culto}\\n📅 {$date}";
-    if($time!=='')$m.="\\n🕒 {$time}";
-    if(!$songs)return $m."\\n\\n_Ainda não há músicas no repertório._";
+    $m="🎵 *Repertório do culto*\n📋 {$culto}\n📅 {$date}";
+    if($time!=='')$m.="\n🕒 {$time}";
+    if(!$songs)return $m."\n\n_Ainda não há músicas no repertório._";
     $num=0;
     foreach($songs as $song) {
         $title=trim((string)($song['titulo']??''));
         if($title==='')continue;
         $num++;
-        $m.="\\n\\n*{$num}. {$title}*";
+        $m.="\n\n*{$num}. {$title}*";
         $artist=trim((string)($song['artista']??''));
         $key=trim((string)($song['tom']??''));
         if($artist!=='')$m.=" — {$artist}";
@@ -53,8 +53,8 @@ replacement=r'''function v1436_repertoire_text(array $r): string {
     }
     require_once __DIR__.'/repertorio_publico_v1497.php';
     $url=rp1497_public_url($r);
-    if($url!=='')$m.="\\n\\n🔗 *Abrir letras, cifras e vídeos no Escala de Propósito:*\\n{$url}";
-    $m.="\\n\\nDigite *MENU* para voltar.";
+    if($url!=='')$m.="\n\n🔗 *Abrir letras, cifras e vídeos no Escala de Propósito:*\n{$url}";
+    $m.="\n\nDigite *MENU* para voltar.";
     return $m;
 }
 '''
@@ -157,7 +157,7 @@ header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; 
 function esc($s):string{return htmlspecialchars((string)($s??''),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
 function txt($s):string{
  $v=(string)($s??'');
- $v=preg_replace('~<br\s*/?>~i,"\n",$v)??$v;
+ $v=preg_replace('~<br\s*/?>~i',"\n",$v)??$v;
  $v=strip_tags($v);
  return trim(html_entity_decode($v,ENT_QUOTES|ENT_HTML5,'UTF-8'));
 }
