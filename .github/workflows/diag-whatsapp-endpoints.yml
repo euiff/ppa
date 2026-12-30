@@ -20,3 +20,6 @@ jobs:
             echo "URL: ${uri}"
             curl -sS --max-time 12 --connect-timeout 5 --head               -o /dev/null               -w "http=%{http_code} dns=%{time_namelookup}s tcp=%{time_connect}s tls=%{time_appconnect}s total=%{time_total}s remote=%{remote_ip}\n"               "$uri" || echo "ERRO_DE_REDE"
           done
+          echo "Versao atualmente servida pelo site:"
+          curl -fsSL --max-time 12 "https://escaladeproposito.com.br/VERSION" | head -c 30 || true
+          echo
