@@ -1,0 +1,54 @@
+name: Inspect WhatsApp MENU v1497
+on:
+  push:
+    paths: ['.github/workflows/inspect-whatsapp-menu-v1497.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect released webhook handlers (no credentials)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p pkg
+          gh release download v1.4.97 -p escala-de-proposito-cpanel.zip --dir /tmp --clobber
+          echo 'ed60743c57fbb56bbc27a26d8ad13eb2e5567d4f3289050b5903a62432e10e6b  /tmp/escala-de-proposito-cpanel.zip' | sha256sum -c -
+          unzip -q /tmp/escala-de-proposito-cpanel.zip -d pkg
+          php -l pkg/api/pending_router_v1311.php
+          php -l pkg/api/volunteer_menu_v1435.php
+          php -l pkg/api/quiz_router_v131.php
+          php -l pkg/api/whatsapp_scale_message_v1421.php
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          root=Path('pkg')
+          print("### FILES")
+          for f in sorted((root/'api').glob('*.php')):
+            if any(q in f.name for q in ('webhook','whatsapp','pending_router','volunteer_menu','quiz_router','evolution','cron','transport')):
+              print(f.name)
+          files=['pending_router_v1311.php','volunteer_menu_v1435.php','quiz_router_v131.php','whatsapp_transport_v1424.php']
+          for f in files:
+            p=root/'api'/f
+            if not p.exists():continue
+            s=p.read_text()
+            lines=s.splitlines()
+            print('###',f,'size',len(s))
+            for needle in ['v1311p_is_menu_word','v1311p_handle','v1435_show_home','v1435_handle_menu_session','v1311p_route','v1311p_send','v1311p_mark_event','MENU','v1311p_select_option','v1311p_process','v1311p_inbound','webhook']:
+              positions=[i for i,line in enumerate(lines) if needle in line]
+              print('KEY',needle,'lines',[i+1 for i in positions[:15]])
+              for i in positions[:2]:
+                print('L{} {}'.format(i+1, '\\n'.join(lines[max(0,i-2):min(len(lines),i+7)])[:1500]))
+            if f=='volunteer_menu_v1435.php':
+              for m in re.finditer(r'function (v1435_[A-Za-z0-9_]+|v1436_[A-Za-z0-9_]+)\(',s):
+                print('FUNC',m.group(1))
+          print('### ROUTES')
+          for f in (root/'api').glob('*.php'):
+            s=f.read_text(errors='ignore')
+            if "v1311p_handle(" in s or "v1311p_route(" in s or "v1311p_process(" in s:
+              print(f.name,[(needle,s.count(needle)) for needle in ['v1311p_handle(','v1311p_route(','v1311p_process(']])
+          PY
