@@ -1,0 +1,17 @@
+name: Diagnóstico público de conectividade Escala / Evolution
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  connectivity:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Conferir HTTPS, DNS e tempo de resposta sem credenciais
+        run: |
+          set -euo pipefail
+          for uri in               "https://escaladeproposito.com.br/"               "https://escaladeproposito.com.br/api/webhook-entry-v1311.php"               "https://api.alternativagospel.com.br/"               "https://api.alternativagospel.com.br/instance/fetchInstances"               "https://app.alternativagospel.com.br/"; do
+            echo "-----"
+            echo "URL: ${uri}"
+            curl -sS --max-time 12 --connect-timeout 5 --head               -o /dev/null               -w "http=%{http_code} dns=%{time_namelookup}s tcp=%{time_connect}s tls=%{time_appconnect}s total=%{time_total}s remote=%{remote_ip}\n"               "$uri" || echo "ERRO_DE_REDE"
+          done
