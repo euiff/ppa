@@ -1,0 +1,119 @@
+name: Publicar Escala de Propósito v1.4.98 — WhatsApp interativo
+on:
+  push:
+    paths:
+      - '.github/workflows/publish-v1498-whatsapp-interactive.yml'
+      - 'scripts/patch-v1498-whatsapp-interactive-fast.py'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Baixar base verificada v1.4.97
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p pkg base
+          gh release download v1.4.97 -p escala-de-proposito-cpanel.zip --dir base --clobber
+          echo 'ed60743c57fbb56bbc27a26d8ad13eb2e5567d4f3289050b5903a62432e10e6b  base/escala-de-proposito-cpanel.zip' | sha256sum -c -
+          unzip -q base/escala-de-proposito-cpanel.zip -d pkg
+          test "$(tr -d '\r\n' < pkg/VERSION)" = "1.4.97"
+      - name: Instalar correção do MENU
+        run: |
+          set -euo pipefail
+          python3 -m py_compile scripts/patch-v1498-whatsapp-interactive-fast.py
+          python3 scripts/patch-v1498-whatsapp-interactive-fast.py pkg
+      - name: Validar sintaxe e isolamento dos fluxos
+        run: |
+          set -euo pipefail
+          test "$(tr -d '\r\n' < pkg/VERSION)" = "1.4.98"
+          php -l pkg/api/whatsapp_transport_v1424.php
+          php -l pkg/api/automation_v130.php
+          php -l pkg/api/pending_router_v1311.php
+          php -l pkg/api/volunteer_menu_v1435.php
+          php -l pkg/api/webhook-entry-v1311.php
+          php -l pkg/api/whatsapp_scale_message_v1421.php
+          php -l pkg/api/repertorio_publico_v1497.php
+          php -l pkg/repertorio-publico.php
+          test "$(grep -Fc 'function v1424_http_json(string $url,array $payload,array $headers,bool $interactive=false)' pkg/api/whatsapp_transport_v1424.php)" = 1
+          grep -Fq 'CURLOPT_TIMEOUT=>$timeout,CURLOPT_CONNECTTIMEOUT=>$connect' pkg/api/whatsapp_transport_v1424.php
+          grep -Fq 'if(!$interactive && (' pkg/api/whatsapp_transport_v1424.php
+          grep -Fq "v1424_evolution_send((string)\$r['destinatario'],(string)\$r['mensagem'],(\$r['igreja_id']??null)?:null,true)" pkg/api/automation_v130.php
+          grep -Fq 'escala-version:1.4.98' pkg/sw.js
+          grep -Fq 'function v1311_pending_router_handle' pkg/api/pending_router_v1311.php
+          grep -Fq 'function v1435_handle_menu_session' pkg/api/volunteer_menu_v1435.php
+          # Menus, webhook, stored confirmations, and previous release assets unchanged.
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile,hashlib
+          with zipfile.ZipFile('base/escala-de-proposito-cpanel.zip') as z:
+              for path in ('api/pending_router_v1311.php','api/volunteer_menu_v1435.php','api/webhook-entry-v1311.php','api/whatsapp_scale_message_v1421.php','api/repertorio_publico_v1497.php'):
+                  assert z.read(path)==Path('pkg',path).read_bytes(),path+' changed unexpectedly'
+          src=Path('pkg/api/whatsapp_transport_v1424.php').read_text()
+          assert "CURLOPT_TIMEOUT=>$timeout" in src and "$timeout=$interactive?7:25" in src
+          assert "if(!$interactive && ($status===0" in src
+          assert "whatsapp_pending_menu" in src and "whatsapp_confirmation_reply" in src
+          print('OK: interactive transport isolated from reminder transport, menus unchanged')
+          PY
+      - name: Testar resposta interativa sem alterar envios normais
+        run: |
+          set -euo pipefail
+          php -m | grep -iq curl
+          python3 -u - <<'PY' &
+          from http.server import BaseHTTPRequestHandler,HTTPServer
+          class H(BaseHTTPRequestHandler):
+              def do_POST(self):
+                  n=int(self.headers.get('Content-Length','0'))
+                  self.rfile.read(n)
+                  self.send_response(200)
+                  self.send_header('Content-Type','application/json')
+                  self.end_headers()
+                  self.wfile.write(b'{"ok":true}')
+              def log_message(self,*a):pass
+          HTTPServer(('127.0.0.1',18947),H).serve_forever()
+          PY
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          sleep 1
+          php <<'PHP'
+          <?php
+          function http_json(string $url,string $method,array $payload,array $headers): array {
+             return ['ok'=>true,'mode'=>'legacy_http_json'];
+          }
+          require 'pkg/api/whatsapp_transport_v1424.php';
+          $normal=v1424_http_json('http://127.0.0.1:18947/api',['message'=>'test'],[],false);
+          if(($normal['mode']??'')!=='legacy_http_json')throw new Exception('Legacy path changed');
+          $fast=v1424_http_json('http://127.0.0.1:18947/api',['message'=>'test'],['Content-Type: application/json'],true);
+          if(empty($fast['ok'])||($fast['status']??0)!==200||empty($fast['interactive']))throw new Exception('Interactive path failed: '.json_encode($fast));
+          if(!isset($fast['duration_ms']))throw new Exception('Missing timing');
+          echo "OK: normal preserved, interactive responded successfully\n";
+          PHP
+      - name: Empacotar atualização automática
+        run: |
+          set -euo pipefail
+          (cd pkg && zip -qr ../escala-de-proposito-cpanel.zip .)
+          cp escala-de-proposito-cpanel.zip escalastop-cpanel.zip
+          unzip -t escala-de-proposito-cpanel.zip >/dev/null
+          sha256sum escala-de-proposito-cpanel.zip escalastop-cpanel.zip > SHA256-v1.4.98.txt
+      - name: Publicar release oficial v1.4.98
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create v1.4.98 \
+            escala-de-proposito-cpanel.zip escalastop-cpanel.zip SHA256-v1.4.98.txt \
+            --target "$GITHUB_SHA" \
+            --title 'Escala de Propósito v1.4.98 — MENU WhatsApp mais rápido' \
+            --notes-file pkg/ATUALIZACAO-v1.4.98.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: escala-de-proposito-cpanel-v1.4.98
+          path: |
+            escala-de-proposito-cpanel.zip
+            escalastop-cpanel.zip
+            SHA256-v1.4.98.txt
+          retention-days: 30
