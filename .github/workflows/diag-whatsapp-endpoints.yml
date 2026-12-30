@@ -1,5 +1,8 @@
 name: Diagnóstico público de conectividade Escala / Evolution
 on:
+  push:
+    paths:
+      - '.github/workflows/diag-whatsapp-endpoints.yml'
   workflow_dispatch:
 permissions:
   contents: read
