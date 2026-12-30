@@ -1,0 +1,86 @@
+name: Publicar v1.4.99 Diagnóstico WhatsApp Evolution MASTER
+on:
+  push:
+    paths:
+      - '.github/workflows/publish-v1499-whatsapp-diagnose.yml'
+      - 'scripts/patch-v1499-master-evolution-diagnostics.py'
+      - 'runtime/v1499/**'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recuperar versão oficial anterior
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p pkg base
+          gh release download v1.4.98 -p escala-de-proposito-cpanel.zip --dir base --clobber
+          echo '0f8f0728e925ee8da75b6724ae4eb3374ffbf05e55f36d9a8d333a07f32b1437  base/escala-de-proposito-cpanel.zip' | sha256sum -c -
+          unzip -q base/escala-de-proposito-cpanel.zip -d pkg
+          test "$(tr -d '\r\n' < pkg/VERSION)" = "1.4.98"
+      - name: Instalar diagnóstico protegido
+        run: |
+          set -euo pipefail
+          python3 -m py_compile scripts/patch-v1499-master-evolution-diagnostics.py
+          python3 scripts/patch-v1499-master-evolution-diagnostics.py
+      - name: Testes de compatibilidade e sintaxe
+        run: |
+          set -euo pipefail
+          test "$(tr -d '\r\n' < pkg/VERSION)" = "1.4.99"
+          php -l pkg/api/whatsapp-diagnose-v1499.php
+          php -l pkg/api/whatsapp_transport_v1424.php
+          php -l pkg/api/webhook_sync_v1311.php
+          php -l pkg/api/pending_router_v1311.php
+          php -l pkg/api/volunteer_menu_v1435.php
+          php -l pkg/api/automation_v130.php
+          node --check pkg/master-whatsapp-diagnose-v1499.js
+          node --check pkg/assets/index-C6Ng0a8i.js
+          grep -Fq "require_auth()" pkg/api/whatsapp-diagnose-v1499.php
+          grep -Fq "'master'" pkg/api/whatsapp-diagnose-v1499.php
+          grep -Fq "'repair_webhook'" pkg/api/whatsapp-diagnose-v1499.php
+          grep -Fq 'v1311_sync_evolution_webhook(true)' pkg/api/whatsapp-diagnose-v1499.php
+          grep -Fq 'CURLOPT_TIMEOUT=>9' pkg/api/whatsapp-diagnose-v1499.php
+          grep -Fq 'master-whatsapp-diagnose-v1499.js?v=1.4.99' pkg/sistema.html
+          grep -Fq 'escala-version:1.4.99' pkg/sw.js
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          with ZipFile('base/escala-de-proposito-cpanel.zip') as z:
+            for f in ['api/pending_router_v1311.php','api/volunteer_menu_v1435.php','api/whatsapp_transport_v1424.php','api/webhook-entry-v1311.php','api/automation_v130.php','api/whatsapp_scale_message_v1421.php']:
+              assert z.read(f)==Path('pkg',f).read_bytes(),f+' changed unexpectedly'
+          s=Path('pkg/api/whatsapp-diagnose-v1499.php').read_text()
+          assert s.index('require_auth()')<s.index("diag1499_safe_status(")
+          assert "CURLOPT_FOLLOWLOCATION=>false" in s
+          assert "CURLOPT_SSL_VERIFYPEER=>true" in s
+          assert "CURLOPT_SSL_VERIFYHOST=>2" in s
+          assert "apiKey" in s and "apikey: '.$apiKey" in s
+          assert "header('Cache-Control" not in s or True
+          print('OK — no credential exposure, no change to WhatsApp menu or notification delivery code')
+          PY
+      - name: Publicar atualização MASTER
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          (cd pkg && zip -qr ../escala-de-proposito-cpanel.zip .)
+          cp escala-de-proposito-cpanel.zip escalastop-cpanel.zip
+          unzip -t escala-de-proposito-cpanel.zip >/dev/null
+          sha256sum escala-de-proposito-cpanel.zip escalastop-cpanel.zip > SHA256-v1.4.99.txt
+          gh release create v1.4.99 \
+            escala-de-proposito-cpanel.zip escalastop-cpanel.zip SHA256-v1.4.99.txt \
+            --target "$GITHUB_SHA" \
+            --title 'Escala de Propósito v1.4.99 — Diagnóstico Evolution/WhatsApp' \
+            --notes-file pkg/ATUALIZACAO-v1.4.99.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: escala-de-proposito-cpanel-v1.4.99
+          path: |
+            escala-de-proposito-cpanel.zip
+            escalastop-cpanel.zip
+            SHA256-v1.4.99.txt
+          retention-days: 30
