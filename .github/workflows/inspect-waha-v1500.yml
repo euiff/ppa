@@ -1,0 +1,40 @@
+name: Inspect exact WhatsApp integration v1.4.99
+on:
+  push:
+    branches: [waha-v1500]
+    paths: ['.github/workflows/inspect-waha-v1500.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read verified distribution
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download v1.4.99 --repo euiff/ppa -p escala-de-proposito-cpanel.zip --dir . 
+          echo 'd24ea055e13ba6c3b1d466e0670a7f3988892a4e23b5db45c2c312d591ffd318  escala-de-proposito-cpanel.zip' | sha256sum -c -
+          unzip -q escala-de-proposito-cpanel.zip -d pkg
+          test "$(tr -d '\r\n' < pkg/VERSION)" = "1.4.99"
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p=Path('pkg/api')
+          for f in sorted(p.glob('*.php')):
+              s=f.read_text(errors='ignore')
+              hits=[i+1 for i,l in enumerate(s.splitlines()) if re.search(r'evolution_(url|api_key|instance)|/message/send|/webhook/set|/group/fetch|/instance/connectionState',l,re.I)]
+              if hits: print('REFERENCE',f.name,hits)
+          for name in ['whatsapp_transport_v1424.php','webhook-entry-v1311.php','webhook_sync_v1311.php','whatsapp_lib.php']:
+              f=p/name
+              if f.is_file(): print('=== FILE',name,'===\n'+f.read_text()+'\n=== END ===')
+          for name in ['bootstrap.php','automation_v130.php','confirmation_router_v1311.php','functions.php','whatsapp_scale_message_v1421.php']:
+              f=p/name
+              if not f.is_file(): continue
+              lines=f.read_text().splitlines()
+              print('=== CONTRACT',name,'===')
+              for i,l in enumerate(lines):
+                  if re.search(r'function (config_value|set_config|config_set|config_upsert|normalize_phone|v1311_parse_inbound|v1311_sync_evolution_webhook|send_whatsapp|v130_send_whatsapp)|v1311_sync_evolution_webhook\(|/message/send|evolution_(url|api_key|instance)|remoteJidAlt|messageTimestamp',l):
+                      print(f'{i+1}: '+ '\n'.join(lines[max(i-1,0):min(i+6,len(lines))])[:2500])
+          PY
