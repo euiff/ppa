@@ -1,0 +1,26 @@
+name: Publish validated v1.5.00 WhatsApp dual-provider update
+on:
+  push:
+    branches: [waha-v1500]
+    paths: ['.github/workflows/publish-validated-waha-v1500.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify candidate from successful build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh run view 53204923451 --repo euiff/ppa --json conclusion --jq .conclusion)" = success
+          test "$(gh run view 53204923451 --repo euiff/ppa --json headSha --jq .headSha)" = acc8fec81abc670bf5942f120089aa161ae6fb59
+          gh run download 53204923451 --repo euiff/ppa -n escala-v1500-candidate -D pkg
+          cd pkg
+          sha256sum -c SHA256-v1.5.00.txt
+          unzip -t escala-de-proposito-cpanel.zip >/dev/null
+          test "$(unzip -p escala-de-proposito-cpanel.zip VERSION | tr -d '\r\n')" = "1.5.00"
+          unzip -p escala-de-proposito-cpanel.zip ATUALIZACAO-v1.5.00.md > NOTES.md
+          gh release create v1.5.00 escala-de-proposito-cpanel.zip escalastop-cpanel.zip SHA256-v1.5.00.txt --repo euiff/ppa --target acc8fec81abc670bf5942f120089aa161ae6fb59 --title "Escala de Propósito v1.5.00 — WAHA e Evolution" --notes-file NOTES.md --latest
