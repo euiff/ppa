@@ -1,0 +1,57 @@
+name: Validate WAHA and Evolution v1.5.00
+on:
+  push:
+    branches: [waha-v1500]
+    paths:
+      - '.github/workflows/build-waha-v1500.yml'
+      - 'scripts/patch-v1500-waha.py'
+      - 'runtime/v1500/**'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download verified v1.4.99 base
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p base pkg
+          gh release download v1.4.99 -p escala-de-proposito-cpanel.zip --dir base
+          echo 'd24ea055e13ba6c3b1d466e0670a7f3988892a4e23b5db45c2c312d591ffd318  base/escala-de-proposito-cpanel.zip' | sha256sum -c -
+          unzip -q base/escala-de-proposito-cpanel.zip -d pkg
+      - name: Apply adapter and validate contracts
+        run: |
+          set -euo pipefail
+          python3 scripts/patch-v1500-waha.py pkg
+          for f in pkg/api/whatsapp_provider_v1500.php pkg/api/whatsapp-provider-v1500.php pkg/api/webhook-waha-v1500.php pkg/api/whatsapp_transport_v1424.php pkg/api/webhook-entry-v1311.php pkg/api/webhook_sync_v1311.php pkg/api/confirmation_router_v1311.php pkg/api/volunteer_menu_v1435.php pkg/api/whatsapp_group_reminder_v1472.php pkg/api/whatsapp_group_reminder_v1473.php pkg/api/master-whatsapp-groups-v1475.php; do php -l "$f"; done
+          node --check pkg/master-whatsapp-provider-v1500.js
+          php runtime/v1500/test-provider.php
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          from pathlib import Path
+          with ZipFile('base/escala-de-proposito-cpanel.zip') as z:
+              for f in ['api/automation_v130.php','api/pending_router_v1311.php','api/quiz_router_v131.php','api/whatsapp_scale_message_v1421.php','api/scale_response_notify_v1417.php']:
+                  assert z.read(f)==Path('pkg',f).read_bytes(),f
+          assert Path('pkg/VERSION').read_text().strip()=='1.5.00'
+          assert 'require_auth()' in Path('pkg/api/whatsapp-provider-v1500.php').read_text()
+          assert 'hash_equals($secret,$offered)' in Path('pkg/api/webhook-waha-v1500.php').read_text()
+          print('Original scheduling, pending router, quizzes and scale message logic preserved')
+          PY
+      - name: Package validated candidate
+        run: |
+          set -euo pipefail
+          (cd pkg && zip -qr ../escala-de-proposito-cpanel.zip .)
+          cp escala-de-proposito-cpanel.zip escalastop-cpanel.zip
+          unzip -t escala-de-proposito-cpanel.zip >/dev/null
+          sha256sum escala-de-proposito-cpanel.zip escalastop-cpanel.zip > SHA256-v1.5.00.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: escala-v1500-candidate
+          path: |
+            escala-de-proposito-cpanel.zip
+            escalastop-cpanel.zip
+            SHA256-v1.5.00.txt
+          retention-days: 30
